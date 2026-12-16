@@ -13,8 +13,12 @@ import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.haas.easyhunger.config.EasyHungerConfig;
 import com.haas.easyhunger.EasyHunger;
+import com.haas.easyhunger.EasyHungerUtils;
 import com.haas.easyhunger.components.HungerComponent;
 import com.haas.easyhunger.components.ThirstComponent;
+import com.haas.easyhunger.ui.EasyHungerHud;
+import com.haas.easyhunger.ui.EasyWaterHud;
+import com.haas.easyhunger.ui.EstadoIcono;
 import com.haas.easyhunger.utils.WorldGate;
 
 import javax.annotation.Nonnull;
@@ -24,6 +28,7 @@ import javax.annotation.Nullable;
  * System that applies regeneration buffs based on hunger and thirst levels.
  * - Nourished (Health regen) when hunger >= threshold
  * - Hydrated (Stamina regen) when thirst >= threshold
+ * It also sets the state icon of each bar (1.5.38), once per second and only when it changes.
  */
 public class WellFedSystem extends EntityTickingSystem<EntityStore> {
     
@@ -142,7 +147,7 @@ public class WellFedSystem extends EntityTickingSystem<EntityStore> {
         // dentro del if, asi que si el asset no cargaba tampoco se podia limpiar.
 
         // Nourished — regeneracion de vida por estar bien alimentado
-        boolean hasNourished = hasEffect(effectController, NOURISHED_EFFECT_ID);
+        boolean hasNourished = hasEffect(effectController.getActiveEffectIndexes(), NOURISHED_EFFECT_ID);
         if (shouldBeNourished && !hasNourished) {
             if (nourishedEffect != null) {
                 effectController.addEffect(ref, nourishedEffect, commandBuffer);
@@ -152,7 +157,7 @@ public class WellFedSystem extends EntityTickingSystem<EntityStore> {
         }
 
         // Hydrated — regeneracion de estamina por estar hidratado
-        boolean hasHydrated = hasEffect(effectController, HYDRATED_EFFECT_ID);
+        boolean hasHydrated = hasEffect(effectController.getActiveEffectIndexes(), HYDRATED_EFFECT_ID);
         if (shouldBeHydrated && !hasHydrated) {
             if (hydratedEffect != null) {
                 effectController.addEffect(ref, hydratedEffect, commandBuffer);
@@ -160,27 +165,39 @@ public class WellFedSystem extends EntityTickingSystem<EntityStore> {
         } else if (!shouldBeHydrated && hasHydrated) {
             removeEffect(ref, commandBuffer, effectController, HYDRATED_EFFECT_ID);
         }
+
+        PlayerRef playerRef = archetypeChunk.getComponent(index, PlayerRef.getComponentType());
+        if (playerRef != null) actualizarIconos(playerRef, effectController);
     }
     
-    private boolean hasEffect(EffectControllerComponent effectController, String effectId) {
-        ActiveEntityEffect[] effects = effectController.getAllActiveEntityEffects();
-        if (effects != null) {
-            for (ActiveEntityEffect effect : effects) {
-                if (isEffect(effect, effectId)) return true;
-            }
+    private static boolean hasEffect(int[] activos, String effectId) {
+        int indice = EntityEffect.getAssetMap().getIndex(effectId);
+        for (int activo : activos) {
+            if (activo == indice) return true;
         }
         return false;
     }
-    
-    private boolean isEffect(ActiveEntityEffect effect, String effectId) {
-        return com.haas.easyhunger.EasyHungerUtils.activeEntityEffectIs(effect, effectId);
+
+    /**
+     * Icono de cada barra segun los efectos que el jugador tiene puestos DE VERDAD, no segun el
+     * nivel: asi dice lo mismo que decia el icono del cliente. El HUD no reenvia si no cambia.
+     */
+    private static void actualizarIconos(PlayerRef playerRef, EffectControllerComponent effectController) {
+        int[] activos = effectController.getActiveEffectIndexes();
+        EasyHungerHud.updatePlayerEstado(playerRef, EstadoIcono.de(
+                hasEffect(activos, NOURISHED_EFFECT_ID),
+                hasEffect(activos, EasyHungerUtils.hungryEntityEffectId)
+                        || hasEffect(activos, EasyHungerUtils.starvingEntityEffectId)));
+        EasyWaterHud.updatePlayerEstado(playerRef, EstadoIcono.de(
+                hasEffect(activos, HYDRATED_EFFECT_ID),
+                hasEffect(activos, EasyHungerUtils.dehydratedEntityEffectId)));
     }
     
     private void removeEffect(Ref<EntityStore> ref, ComponentAccessor<EntityStore> accessor, EffectControllerComponent effectController, String effectId) {
         ActiveEntityEffect[] effects = effectController.getAllActiveEntityEffects();
         if (effects != null) {
             for (ActiveEntityEffect effect : effects) {
-                if (isEffect(effect, effectId)) {
+                if (EasyHungerUtils.activeEntityEffectIs(effect, effectId)) {
                     effectController.removeEffect(ref, effect.getEntityEffectIndex(), accessor);
                 }
             }

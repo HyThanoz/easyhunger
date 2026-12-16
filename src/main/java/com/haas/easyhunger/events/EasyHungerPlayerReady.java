@@ -67,6 +67,14 @@ public class EasyHungerPlayerReady {
                     store.ensureAndGetComponent(ref, ThirstComponent.getComponentType());
                 }
 
+                // 1.5.38: antes del corte por mundo excluido, para que en el Hub tampoco quede el icono.
+                // En su propio try: si fallara, las barras tienen que salir igual.
+                try {
+                    com.haas.easyhunger.utils.IconosGuardados.limpiar(ref, store);
+                } catch (Exception e) {
+                    EasyHunger.LOGGER.at(Level.WARNING).withCause(e).log("Could not clean the saved status icons");
+                }
+
                 // Mundo excluido: ni barras ni nada. PlayerReadyEvent se dispara tambien al
                 // LLEGAR a otro mundo, no solo al hacer login, asi que este es el punto correcto
                 // para limpiar al entrar al Hub — y para volver a montar el HUD al salir de el.

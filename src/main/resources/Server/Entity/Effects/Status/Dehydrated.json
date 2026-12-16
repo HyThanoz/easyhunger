@@ -6,8 +6,6 @@
         }
     },
     "OverlapBehavior": "Overwrite",
-    "Debuff": true,
-    "StatusEffectIcon": "UI/Custom/HUD/Hunger/WaterIcon.png",
     "Infinite": false,
     "Duration": 300
 }

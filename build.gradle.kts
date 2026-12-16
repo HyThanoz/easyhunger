@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "es.mytale"
-version = "1.5.37"
+version = "1.5.38"
 
 repositories {
     mavenCentral()

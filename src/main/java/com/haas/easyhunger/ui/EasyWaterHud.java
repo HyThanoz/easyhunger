@@ -25,6 +25,7 @@ public class EasyWaterHud extends CustomUIHud {
     private float thirstLevel;
     private float previewThirstRestoration = 0.0f;
     private boolean visible = true;
+    private EstadoIcono estado = EstadoIcono.NORMAL;
 
     public EasyWaterHud(@NonNullDecl PlayerRef playerRef, GameMode gameMode, float thirstLevel) {
         super(playerRef, hudIdentifier);
@@ -84,12 +85,17 @@ public class EasyWaterHud extends CustomUIHud {
         uiCommandBuilder.set("#EasyWaterPreviewBar.Value", previewBarValue);
     }
 
-    protected void updateGameMode(UICommandBuilder uiCommandBuilder, GameMode gameMode) {
-        this.gameMode = gameMode;
-        String iconBackground = gameMode == GameMode.Adventure
-            ? "HUD/Hunger/WaterIcon.png"
+    /** En Creativo siempre el icono de Creativo; en Aventura, el del estado (1.5.38). */
+    private void updateIcon(UICommandBuilder uiCommandBuilder) {
+        String iconBackground = this.gameMode == GameMode.Adventure
+            ? this.estado.textura("Water")
             : "HUD/Hunger/CreativeWaterIcon.png";
         uiCommandBuilder.set("#EasyWaterIcon.Background", iconBackground);
+    }
+
+    protected void updateGameMode(UICommandBuilder uiCommandBuilder, GameMode gameMode) {
+        this.gameMode = gameMode;
+        updateIcon(uiCommandBuilder);
         uiCommandBuilder.set("#EasyWaterThirstBar.Visible", gameMode == GameMode.Adventure);
         uiCommandBuilder.set("#EasyWaterCreativeThirstBar.Visible", gameMode == GameMode.Creative);
     }
@@ -143,6 +149,16 @@ public class EasyWaterHud extends CustomUIHud {
         if (hud == null) return;
         UICommandBuilder uiCommandBuilder = new UICommandBuilder();
         hud.updateGameMode(uiCommandBuilder, gameMode);
+        hud.update(false, uiCommandBuilder);
+    }
+
+    /** Se llama cada segundo por jugador: solo se envia algo si el estado cambio. */
+    static public void updatePlayerEstado(@NonNullDecl PlayerRef playerRef, EstadoIcono estado) {
+        EasyWaterHud hud = hudMap.get(playerRef.getUuid());
+        if (hud == null || hud.estado == estado) return;
+        hud.estado = estado;
+        UICommandBuilder uiCommandBuilder = new UICommandBuilder();
+        hud.updateIcon(uiCommandBuilder);
         hud.update(false, uiCommandBuilder);
     }
 
