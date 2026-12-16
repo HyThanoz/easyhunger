@@ -2,18 +2,11 @@
     "Type": "Serial",
     "Interactions": [
         {
-            "Type": "Replace",
-            "Var": "ConsumeSFX",
-            "DefaultValue": {
-                "Interactions": [
-                    "Consume_SFX"
-                ]
-            }
-        },
-        {
             "Type": "Charging",
             "Effects": {
                 "ItemAnimationId": "Consume",
+                "LocalSoundEventId": "SFX_Drink_Gulps_Local",
+                "WorldSoundEventId": "SFX_Drink_Gulps",
                 "ClearAnimationOnFinish": true,
                 "ClearSoundEventOnFinish": true
             },
@@ -31,16 +24,6 @@
                                         "Type": "ModifyInventory",
                                         "AdjustHeldItemDurability": -1
                                     }
-                                ]
-                            }
-                        },
-                        {
-                            "Type": "Replace",
-                            "Var": "ConsumedSFX",
-                            "DefaultOk": true,
-                            "DefaultValue": {
-                                "Interactions": [
-                                    "Consumed_SFX"
                                 ]
                             }
                         },

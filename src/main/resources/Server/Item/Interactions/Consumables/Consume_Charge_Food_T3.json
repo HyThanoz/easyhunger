@@ -3,15 +3,6 @@
     "Interactions": [
         {
             "Type": "Replace",
-            "Var": "ConsumeSFX",
-            "DefaultValue": {
-                "Interactions": [
-                    "Consume_SFX"
-                ]
-            }
-        },
-        {
-            "Type": "Replace",
             "DefaultOk": true,
             "DefaultValue": {
                 "Interactions": [

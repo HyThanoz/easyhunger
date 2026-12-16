@@ -29,7 +29,7 @@
             -2
         ]
     },
-    "HeldScale": 1.0,
+    "Scale": 1.0,
     "MaxStack": 8,
     "Categories": [
         "Items.Survival"
@@ -78,7 +78,9 @@
                         "Filled_Water": {
                             "AllowedFluids": [
                                 "Water_Source",
-                                "Water"
+                                "Water",
+                                "Water_Source_NoRegen",
+                                "Water_NoRegen"
                             ]
                         }
                     }
@@ -129,7 +131,9 @@
                             "Type": "EasyHunger_RefillWaterskin",
                             "AllowedFluids": [
                                 "Water_Source",
-                                "Water"
+                                "Water",
+                                "Water_Source_NoRegen",
+                                "Water_NoRegen"
                             ]
                         },
                         {

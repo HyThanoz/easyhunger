@@ -1,9 +1,14 @@
 package com.haas.easyhunger.utils;
 
+import com.haas.easyhunger.EasyHunger;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
-import com.hypixel.hytale.math.vector.Vector3d;
+import com.hypixel.hytale.server.core.universe.Universe;
+import com.hypixel.hytale.server.core.universe.world.World;
+import org.joml.Vector3d;
 import java.lang.reflect.Method;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 
 public class HungerProtectionUtils {
 
@@ -20,7 +25,7 @@ public class HungerProtectionUtils {
     private static boolean safeAreasChecked = false;
 
     // Cache for protection checks to improve performance
-    private static final java.util.Map<String, CachedSafeStatus> safeCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<UUID, CachedSafeStatus> safeCache = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long CACHE_DURATION_MS = 1000; // Check once per second
 
     private static class CachedSafeStatus {
@@ -32,55 +37,48 @@ public class HungerProtectionUtils {
         }
     }
 
-    public static boolean isSafe(PlayerRef player) {
-        // Try to get world name from player via reflection
-        String worldName = "default";
-        try {
-            // Try multiple paths to get world name
-            // Path 1: player.getWorld().getName() using pure reflection
-            Method getWorldMethod = player.getClass().getMethod("getWorld");
-            Object world = getWorldMethod.invoke(player);
-            if (world != null) {
-                Method getNameMethod = world.getClass().getMethod("getName");
-                worldName = (String) getNameMethod.invoke(world);
-            }
-        } catch (Exception e) {
-            // Fallback to default - log once for debugging
-            // log("Could not get world name: " + e.getClass().getSimpleName());
-        }
-        return isSafe(player, worldName);
+    /**
+     * Removes the cached safe-zone status for a player. Call this when the player disconnects
+     * so the cache doesn't accumulate stale entries forever.
+     */
+    public static void invalidateCache(UUID uuid) {
+        if (uuid != null) safeCache.remove(uuid);
     }
 
-    public static boolean isSafe(PlayerRef player, String worldName) {
+    public static boolean isSafe(PlayerRef player) {
         if (player == null) return false;
-        
+
         UUID uuid = player.getUuid();
         if (uuid == null) return false;
 
-        // Check Cache
-        String playerId = uuid.toString();
+        // Cache first — the world-name resolution below is only worth paying on a miss.
         long now = System.currentTimeMillis();
-        if (safeCache.containsKey(playerId)) {
-            CachedSafeStatus status = safeCache.get(playerId);
-            if (now - status.timestamp < CACHE_DURATION_MS) {
-                return status.isSafe;
-            }
+        CachedSafeStatus status = safeCache.get(uuid);
+        if (status != null && now - status.timestamp < CACHE_DURATION_MS) {
+            return status.isSafe;
         }
-        
-        // entry log (throttled? just log for now to confirm it runs)
-        // log("isSafe called for " + player.getName()); 
-        
+
+        boolean safe = false;
         try {
-            boolean safe = checkSafety(player, worldName);
-            safeCache.put(playerId, new CachedSafeStatus(safe, now));
-            return safe;
-            
-        } catch (Throwable e) {
-            log("Critical error in isSafe: " + e.getMessage());
-            e.printStackTrace();
+            safe = checkSafety(player, resolveWorldName(player));
+        } catch (Exception | LinkageError e) {
+            logError("Safe zone check failed", e);
         }
-        
-        return false;
+        // Also after an error: before, a failing check was repeated on every call (1.5.36).
+        safeCache.put(uuid, new CachedSafeStatus(safe, now));
+        return safe;
+    }
+
+    /**
+     * Name of the player's current world, or null if unknown (not in a world yet).
+     * 1.5.30: PlayerRef has no getWorld() in 0.7.7, only getWorldUuid(). The old reflection on
+     * getWorld() always failed, so every check used the world "default".
+     */
+    private static String resolveWorldName(PlayerRef player) {
+        UUID worldUuid = player.getWorldUuid();
+        if (worldUuid == null) return null;
+        World world = Universe.get().getWorld(worldUuid);
+        return world != null ? world.getName() : null;
     }
 
     private static boolean checkSafety(PlayerRef player, String worldName) {
@@ -92,7 +90,13 @@ public class HungerProtectionUtils {
     private static boolean isSafeAreasProtected(PlayerRef player, String worldName) {
         try {
             // Lazy init
-            if (regionManager == null) {
+            // Se prueba UNA sola vez. Sin este guard, cuando SafeAreas no esta instalado
+            // -que es el caso en MyTale- el Class.forName de abajo lanzaba y se tragaba una
+            // ClassNotFoundException (con su stack trace) en CADA llamada: una por jugador y
+            // por segundo, indefinidamente. El campo safeAreasChecked llevaba declarado desde
+            // siempre pero nunca se habia cableado; la ruta gemela de Essentials si lo usa.
+            if (regionManager == null && !safeAreasChecked) {
+                safeAreasChecked = true;
                 try {
                     // Start Retry Logic for SafeAreas
                     Class<?> regionManagerClass = Class.forName("com.mcodelogic.safeareas.manager.RegionManager");
@@ -121,12 +125,12 @@ public class HungerProtectionUtils {
 
             Vector3d pos = player.getTransform().getPosition();
             
-            // Uses the passed worldName directly
-            java.util.Set<?> regions = (java.util.Set<?>) getRegionsAtMethod.invoke(api, 
-                worldName, 
-                pos.getX(), 
-                pos.getY(), 
-                pos.getZ()
+            // Uses the player's world; unknown world -> "default" (the old behavior)
+            java.util.Set<?> regions = (java.util.Set<?>) getRegionsAtMethod.invoke(api,
+                worldName != null ? worldName : "default",
+                pos.x(),
+                pos.y(),
+                pos.z()
             );
 
             if (regions != null && !regions.isEmpty()) {
@@ -187,8 +191,52 @@ public class HungerProtectionUtils {
         return false;
     }
 
+    // The spawn's world rarely changes; re-resolve at most every 30s instead of running the
+    // full Class.forName + field + method reflection chain on every uncached protection check.
+    private static String cachedSpawnWorldName;
+    private static long spawnWorldCachedAt = 0;
+    private static final long SPAWN_WORLD_TTL_MS = 30_000;
+
+    private static String getSpawnWorldName(String fallback) {
+        long now = System.currentTimeMillis();
+        if (cachedSpawnWorldName != null && now - spawnWorldCachedAt < SPAWN_WORLD_TTL_MS) {
+            return cachedSpawnWorldName;
+        }
+
+        String spawnWorldName = fallback;
+        try {
+            Class<?> essentialsClass = Class.forName("com.nhulston.essentials.Essentials");
+            Method getInstanceMethod = essentialsClass.getMethod("getInstance");
+            Object essentials = getInstanceMethod.invoke(null);
+
+            java.lang.reflect.Field storageField = essentialsClass.getDeclaredField("storageManager");
+            storageField.setAccessible(true);
+            Object storageManager = storageField.get(essentials);
+
+            Method getSpawnMethod = storageManager.getClass().getMethod("getSpawn");
+            Object spawn = getSpawnMethod.invoke(storageManager);
+
+            if (spawn != null) {
+                Method getWorldMethod = spawn.getClass().getMethod("getWorld");
+                String resolved = (String) getWorldMethod.invoke(spawn);
+                if (resolved != null) spawnWorldName = resolved;
+            }
+        } catch (Exception e) {
+            // Use fallback worldName
+        }
+
+        cachedSpawnWorldName = spawnWorldName;
+        spawnWorldCachedAt = now;
+        return spawnWorldName;
+    }
+
     private static void log(String message) {
-        System.out.println("[EasyHunger-Protection] " + message);
+        EasyHunger.LOGGER.at(Level.INFO).log("[Protection] " + message);
+    }
+
+    /** At most once a minute: these checks run for every player. */
+    private static void logError(String message, Throwable e) {
+        EasyHunger.LOGGER.at(Level.WARNING).atMostEvery(1, TimeUnit.MINUTES).withCause(e).log("[Protection] " + message);
     }
 
     private static boolean isEssentialsSpawnProtected(PlayerRef player, String worldName) {
@@ -218,8 +266,7 @@ public class HungerProtectionUtils {
                 } catch (ClassNotFoundException e) {
                     log("Essentials not found (ClassNotFound)");
                 } catch (Exception e) {
-                    log("Error initializing Essentials reflection: " + e.getMessage());
-                    e.printStackTrace();
+                    logError("Could not connect to Essentials", e);
                 }
                 essentialsChecked = true;
             }
@@ -230,35 +277,18 @@ public class HungerProtectionUtils {
 
 			// Get position
             Vector3d pos = player.getTransform().getPosition();
-            
-            // Get spawn's world name from storageManager
-            String spawnWorldName = worldName; // fallback
-            try {
-                Class<?> essentialsClass = Class.forName("com.nhulston.essentials.Essentials");
-                Method getInstanceMethod = essentialsClass.getMethod("getInstance");
-                Object essentials = getInstanceMethod.invoke(null);
-                
-                java.lang.reflect.Field storageField = essentialsClass.getDeclaredField("storageManager");
-                storageField.setAccessible(true);
-                Object storageManager = storageField.get(essentials);
-                
-                Method getSpawnMethod = storageManager.getClass().getMethod("getSpawn");
-                Object spawn = getSpawnMethod.invoke(storageManager);
-                
-                if (spawn != null) {
-                    Method getWorldMethod = spawn.getClass().getMethod("getWorld");
-                    spawnWorldName = (String) getWorldMethod.invoke(spawn);
-                }
-            } catch (Exception e) {
-                // Use fallback worldName
-            }
-            
+
+            String spawnWorldName = getSpawnWorldName(worldName != null ? worldName : "default");
+
+            // 1.5.30: the spawn area only protects inside the spawn's world. Before, a player in
+            // another world at the same coordinates also counted as "safe". Unknown world: as before.
+            if (worldName != null && !worldName.equals(spawnWorldName)) return false;
+
             boolean result = (boolean) isInProtectedAreaMethod.invoke(spawnProtectionManager, spawnWorldName, pos);
             return result;
 
-        } catch (Throwable e) {
-            log("Error checking spawn protection: " + e.toString());
-            e.printStackTrace();
+        } catch (Exception | LinkageError e) {
+            logError("Spawn protection check failed", e);
             return false;
         }
     }

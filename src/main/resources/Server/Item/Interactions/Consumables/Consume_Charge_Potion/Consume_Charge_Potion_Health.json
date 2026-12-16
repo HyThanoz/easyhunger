@@ -1,0 +1,69 @@
+{
+    "Type": "Serial",
+    "Interactions": [
+        {
+            "Type": "Charging",
+            "FailOnDamage": false,
+            "Effects": {
+                "ItemAnimationId": "Consume",
+                "LocalSoundEventId": "SFX_Health_Potion_Drink_Gulps_Local",
+                "WorldSoundEventId": "SFX_Health_Potion_Drink_Gulps",
+                "ClearAnimationOnFinish": true,
+                "ClearSoundEventOnFinish": true
+            },
+            "HorizontalSpeedMultiplier": 0.75,
+            "Next": {
+                "1.5": {
+                    "Type": "ModifyInventory",
+                    "AdjustHeldItemQuantity": -1,
+                    "Next": {
+                        "Type": "Serial",
+                        "Interactions": [
+                            {
+                                "Type": "Replace",
+                                "Var": "ConsumeCooldown",
+                                "DefaultOk": true,
+                                "DefaultValue": {
+                                    "Interactions": [
+                                        {
+                                            "Type": "Simple"
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "Type": "Replace",
+                                "Var": "ConsumedSFX",
+                                "DefaultOk": true,
+                                "DefaultValue": {
+                                    "Interactions": [
+                                        "Consumed_SFX"
+                                    ]
+                                }
+                            },
+                            {
+                                "Type": "Replace",
+                                "Var": "Effect",
+                                "DefaultValue": {
+                                    "Interactions": [
+                                        "Effect"
+                                    ]
+                                }
+                            },
+                            {
+                                "Type": "EasyHunger_DrinkWater"
+                            },
+                            {
+                                "Type": "Simple",
+                                "RunTime": 0.2
+                            }
+                        ]
+                    }
+                }
+            },
+            "Failed": {
+                "Type": "Simple"
+            }
+        }
+    ]
+}

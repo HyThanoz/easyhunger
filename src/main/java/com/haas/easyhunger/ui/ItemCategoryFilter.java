@@ -25,6 +25,14 @@ public class ItemCategoryFilter {
     public static final String SPICE = "spice";
     public static final String OTHER = "other";
     
+    private static final Set<String> CATEGORIES = Set.of("all", VANILLA, SNIP3, HIDDENS, NOCUBE, ALE,
+            CHEFF, GALORE, CONNOR, CABA, ZCGAIA, HATSUYA, ENDGAME, SPICE, OTHER);
+
+    /** True for "all" and the categories above. */
+    public static boolean exists(String category) {
+        return category != null && CATEGORIES.contains(category);
+    }
+
     // HiddensHarvestDelights - exact item IDs from mod files
     private static final Set<String> HIDDENS_ITEMS = new HashSet<>();
     static {
@@ -421,26 +429,5 @@ public class ItemCategoryFilter {
             return true;
         }
         return getCategory(itemId).equals(category);
-    }
-    
-    /**
-     * Checks if an item is from the SNIP3 FoodPack mod.
-     */
-    public static boolean isSnip3Item(String itemId) {
-        return SNIP3_ITEMS.contains(itemId);
-    }
-
-    /**
-     * Checks if an item is from the HiddensHarvestDelights mod.
-     */
-    public static boolean isHiddensItem(String itemId) {
-        return HIDDENS_ITEMS.contains(itemId);
-    }
-
-    /**
-     * Checks if an item is from the Food Galore mod.
-     */
-    public static boolean isGaloreItem(String itemId) {
-        return GALORE_ITEMS.contains(itemId);
     }
 }

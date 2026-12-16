@@ -3,6 +3,8 @@
     "FailOnDamage": true,
     "Effects": {
         "ItemAnimationId": "Consume",
+        "LocalSoundEventId": "SFX_Consume_Food_Bites_Local",
+        "WorldSoundEventId": "SFX_Consume_Food_Bites",
         "ClearAnimationOnFinish": true,
         "ClearSoundEventOnFinish": true
     },
@@ -17,16 +19,6 @@
             "Next": {
                 "Type": "Serial",
                 "Interactions": [
-                    {
-                        "Type": "Replace",
-                        "Var": "ConsumedSFX",
-                        "DefaultOk": true,
-                        "DefaultValue": {
-                            "Interactions": [
-                                "Consumed_SFX"
-                            ]
-                        }
-                    },
                     {
                         "Type": "Replace",
                         "DefaultValue": {

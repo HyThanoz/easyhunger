@@ -15,18 +15,39 @@ import java.util.Map;
  * Stored in: config/Drinks.json
  */
 public class DrinksConfig {
+
+    /** Version of the saved data, see VersionDatos. */
+    static final int VERSION = 1;
+    /** Defaults added after version 1 (version -> keys). Raise VERSION when adding one. */
+    private static final Map<Integer, java.util.Set<String>> NUEVAS = Map.of();
+    /** Version of the loaded file; 0 also for a file that does not exist yet. */
+    private int versionLeida = 0;
     
     private static final KeyedCodec<Map<String, Float>> DRINK_VALUES = new KeyedCodec<>("DrinkValues", new MapCodec<>(Codec.FLOAT, LinkedHashMap::new));
     
+    // MapCodec entrega un mapa inmutable al cargar: se copia (en orden) para que put no lance
+    // UnsupportedOperationException. Misma regla que PlayerPrefsConfig.
+    // null (JSON "DrinkValues": null) keeps the defaults instead of leaving a null map (1.5.31).
     public static final BuilderCodec<DrinksConfig> CODEC = BuilderCodec.builder(DrinksConfig.class, DrinksConfig::new)
-            .addField(DRINK_VALUES, (c, v) -> c.drinkValues = v, DrinksConfig::getDrinkValues)
+            .append(DRINK_VALUES, (c, v) -> { if (v != null) c.drinkValues = publicar(new LinkedHashMap<>(v)); }, DrinksConfig::getDrinkValues).add()
+            .versioned().codecVersion(VERSION)
+            .afterDecode((c, info) -> c.versionLeida = VersionDatos.leida(info, VERSION))
             .build();
-    
-    private Map<String, Float> drinkValues;
-    
+
+    /**
+     * 1.5.31 (trap D4): copy-on-write, same as FoodsConfig. The published map is never modified;
+     * writes copy it and publish the copy through this volatile field.
+     */
+    private volatile Map<String, Float> drinkValues;
+
     public DrinksConfig() {
         drinkValues = new LinkedHashMap<>();
         initializeDefaults();
+        drinkValues = publicar(drinkValues);
+    }
+
+    private static Map<String, Float> publicar(Map<String, Float> nuevo) {
+        return java.util.Collections.unmodifiableMap(nuevo);
     }
     
     private void initializeDefaults() {
@@ -155,14 +176,15 @@ public class DrinksConfig {
     public Map<String, Float> getDrinkValues() { return drinkValues; }
     
     public Float getDrinkValue(String drinkId) {
+        Map<String, Float> mapa = drinkValues; // one snapshot for the whole lookup
         // First try exact match
-        Float value = drinkValues.get(drinkId);
+        Float value = mapa.get(drinkId);
         if (value != null && value > 0) {
             return value;
         }
-        
+
         // Then try partial match (config key is prefix of actual ID)
-        for (Map.Entry<String, Float> entry : drinkValues.entrySet()) {
+        for (Map.Entry<String, Float> entry : mapa.entrySet()) {
             if (drinkId != null && drinkId.startsWith(entry.getKey())) {
                 return entry.getValue();
             }
@@ -170,47 +192,46 @@ public class DrinksConfig {
         
         return 0.0f;
     }
-    
-    public void setDrinkValue(String drinkId, float value) {
-        try {
-            drinkValues.put(drinkId, value);
-        } catch (UnsupportedOperationException e) {
-            // Map is unmodifiable, create a mutable copy
-            drinkValues = new LinkedHashMap<>(drinkValues);
-            drinkValues.put(drinkId, value);
-        }
-    }
-    
-    public boolean mergeDefaults() {
-        DrinksConfig defaultConfig = new DrinksConfig();
-        Map<String, Float> defaults = defaultConfig.getDrinkValues();
-        
-        // Create mutable copy if current map is unmodifiable
-        Map<String, Float> mutableValues = new LinkedHashMap<>(drinkValues);
-        
-        boolean changed = false;
-        
-        // Legacy Config Cleanup: Forcefully remove old Keys that were replaced by Hytale Action-States.
-        // This ensures old users don't see duplicated or broken entries in UIs when updating the Mod.
-        if (mutableValues.containsKey("Deco_Mug")) {
-            mutableValues.remove("Deco_Mug");
-            changed = true;
-        }
-        if (mutableValues.containsKey("Container_Bucket")) {
-            mutableValues.remove("Container_Bucket");
-            changed = true;
-        }
 
-        for (Map.Entry<String, Float> entry : defaults.entrySet()) {
-            if (!mutableValues.containsKey(entry.getKey())) {
-                mutableValues.put(entry.getKey(), entry.getValue());
-                changed = true;
-            }
+    /**
+     * Like {@link #getDrinkValue} but tells "not configured" (null) apart from "configured to 0".
+     * Used where 0 must mean "this drink restores nothing" instead of "use the default" (1.5.30).
+     */
+    public Float findDrinkValue(String drinkId) {
+        if (drinkId == null) return null;
+        Map<String, Float> mapa = drinkValues; // one snapshot for the whole lookup
+        Float value = mapa.get(drinkId);
+        if (value != null) return value;
+        for (Map.Entry<String, Float> entry : mapa.entrySet()) {
+            if (drinkId.startsWith(entry.getKey())) return entry.getValue();
         }
-        
-        if (changed) {
-            drinkValues = mutableValues;
+        return null;
+    }
+
+    /** @return false (and nothing is stored) if the value is NaN, infinite or negative. */
+    public synchronized boolean setDrinkValue(String drinkId, float value) {
+        if (!Float.isFinite(value) || value < 0.0f) return false;
+        Map<String, Float> copia = new LinkedHashMap<>(drinkValues);
+        copia.put(drinkId, value);
+        drinkValues = publicar(copia);
+        return true;
+    }
+
+    /**
+     * Adds the defaults that are new since the file was saved. Entries of the file are never changed
+     * and, since 1.5.36, entries deleted by the admin do not come back on every start.
+     * @return true if the file has to be saved
+     */
+    public synchronized boolean mergeDefaults() {
+        if (versionLeida >= VERSION) return false;
+        Map<String, Float> nuevos = VersionDatos.unir(drinkValues, new DrinksConfig().getDrinkValues(), versionLeida, NUEVAS);
+        if (versionLeida < 1) {
+            // Old keys replaced by Hytale action states: removed once, when the file is updated.
+            nuevos.remove("Deco_Mug");
+            nuevos.remove("Container_Bucket");
         }
-        return changed;
+        drinkValues = publicar(nuevos);
+        versionLeida = VERSION;
+        return true;
     }
 }

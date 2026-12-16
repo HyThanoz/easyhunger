@@ -15,18 +15,41 @@ import java.util.Map;
  * Stored in: config/Foods.json
  */
 public class FoodsConfig {
+
+    /** Version of the saved data, see VersionDatos. */
+    static final int VERSION = 1;
+    /** Defaults added after version 1 (version -> keys). Raise VERSION when adding one. */
+    private static final Map<Integer, java.util.Set<String>> NUEVAS = Map.of();
+    /** Version of the loaded file; 0 also for a file that does not exist yet. */
+    private int versionLeida = 0;
     
     private static final KeyedCodec<Map<String, Float>> FOOD_VALUES = new KeyedCodec<>("FoodValues", new MapCodec<>(Codec.FLOAT, LinkedHashMap::new));
     
+    // MapCodec entrega un mapa inmutable al cargar: se copia (en orden) para que put no lance
+    // UnsupportedOperationException. Misma regla que PlayerPrefsConfig.
+    // null (JSON "FoodValues": null) keeps the defaults instead of leaving a null map (1.5.31).
     public static final BuilderCodec<FoodsConfig> CODEC = BuilderCodec.builder(FoodsConfig.class, FoodsConfig::new)
-            .addField(FOOD_VALUES, (c, v) -> c.foodValues = v, FoodsConfig::getFoodValues)
+            .append(FOOD_VALUES, (c, v) -> { if (v != null) c.foodValues = publicar(new LinkedHashMap<>(v)); }, FoodsConfig::getFoodValues).add()
+            .versioned().codecVersion(VERSION)
+            .afterDecode((c, info) -> c.versionLeida = VersionDatos.leida(info, VERSION))
             .build();
-    
-    private Map<String, Float> foodValues;
-    
+
+    /**
+     * 1.5.31 (trap D4): copy-on-write. Written from the values panel and /eh addall (one world
+     * thread), read when eating in EVERY world and encoded by save(). The published map is never
+     * modified: each write copies it, changes the copy and publishes it through this volatile
+     * field. Readers always see a complete map, without locks.
+     */
+    private volatile Map<String, Float> foodValues;
+
     public FoodsConfig() {
         foodValues = new LinkedHashMap<>();
         initializeDefaults();
+        foodValues = publicar(foodValues);
+    }
+
+    private static Map<String, Float> publicar(Map<String, Float> nuevo) {
+        return java.util.Collections.unmodifiableMap(nuevo);
     }
     
     private void initializeDefaults() {
@@ -418,39 +441,25 @@ public class FoodsConfig {
         return value != null ? value : 0.0f;
     }
     
-    public void setFoodValue(String foodId, float value) {
-        try {
-            foodValues.put(foodId, value);
-        } catch (UnsupportedOperationException e) {
-            // Map is unmodifiable, create a mutable copy
-            foodValues = new LinkedHashMap<>(foodValues);
-            foodValues.put(foodId, value);
-        }
+    /** @return false (and nothing is stored) if the value is NaN, infinite or negative. */
+    public synchronized boolean setFoodValue(String foodId, float value) {
+        if (!Float.isFinite(value) || value < 0.0f) return false;
+        Map<String, Float> copia = new LinkedHashMap<>(foodValues);
+        copia.put(foodId, value);
+        foodValues = publicar(copia);
+        return true;
     }
     
     /**
-     * Merges default values into the current config.
-     * Only adds entries that don't already exist - preserves user customizations.
-     * @return true if any new entries were added
+     * Adds the defaults that are new since the file was saved. Entries of the file are never changed
+     * and, since 1.5.36, entries deleted by the admin do not come back on every start.
+     * @return true if the file has to be saved
      */
-    public boolean mergeDefaults() {
-        FoodsConfig defaultConfig = new FoodsConfig();
-        Map<String, Float> defaults = defaultConfig.getFoodValues();
-        
-        // Create mutable copy if current map is unmodifiable
-        Map<String, Float> mutableValues = new LinkedHashMap<>(foodValues);
-        
-        boolean changed = false;
-        for (Map.Entry<String, Float> entry : defaults.entrySet()) {
-            if (!mutableValues.containsKey(entry.getKey())) {
-                mutableValues.put(entry.getKey(), entry.getValue());
-                changed = true;
-            }
-        }
-        
-        if (changed) {
-            foodValues = mutableValues;
-        }
-        return changed;
+    public synchronized boolean mergeDefaults() {
+        if (versionLeida >= VERSION) return false;
+        Map<String, Float> nuevos = VersionDatos.unir(foodValues, new FoodsConfig().getFoodValues(), versionLeida, NUEVAS);
+        foodValues = publicar(nuevos);
+        versionLeida = VERSION;
+        return true;
     }
 }

@@ -14,10 +14,9 @@ import com.hypixel.hytale.server.core.entity.movement.MovementStatesComponent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.haas.easyhunger.utils.HungerProtectionUtils;
+import com.haas.easyhunger.utils.WorldGate;
 import org.checkerframework.checker.nullness.compatqual.NonNullDecl;
 
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * System that decreases hunger when a player jumps.
@@ -25,11 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class EasyHungerJumpSystem extends EntityTickingSystem<EntityStore> {
 
-    // Track when players last jumped (to prevent draining every tick while in air)
-    private final java.util.Map<UUID, Long> lastJumpTime = new ConcurrentHashMap<>();
-    
-    // Minimum time between jump hunger costs (in milliseconds)
-    private static final long JUMP_COOLDOWN_MS = 500; // 0.5 seconds
+    /** Minimum time between two jumps that cost hunger (or thirst). */
+    static final long JUMP_COOLDOWN_MS = 500;
 
     public EasyHungerJumpSystem() {
     }
@@ -47,6 +43,9 @@ public class EasyHungerJumpSystem extends EntityTickingSystem<EntityStore> {
             @NonNullDecl Store<EntityStore> store,
             @NonNullDecl CommandBuffer<EntityStore> commandBuffer
     ) {
+        // Mundo excluido: saltar en el lobby no cuesta hambre.
+        if (!WorldGate.isActive(store)) return;
+
         MovementStatesComponent movementComp = chunk.getComponent(index, MovementStatesComponent.getComponentType());
         if (movementComp == null) return;
 
@@ -55,39 +54,31 @@ public class EasyHungerJumpSystem extends EntityTickingSystem<EntityStore> {
 
         // Check if jumping (but not swimming or flying)
         if (states.jumping && !states.swimming && !states.flying) {
+            // 1.5.36: the cheap checks go first. "jumping" is true on every tick of the jump, so the
+            // safe zone was looked up each time even inside the cooldown.
+            float jumpCost = EasyHunger.get().getConfig().getJumpHungerCost();
+            if (jumpCost <= 0) return;
+
+            HungerComponent hunger = chunk.getComponent(index, HungerComponent.getComponentType());
+            if (hunger == null) return;
+
+            long currentTime = System.currentTimeMillis();
+            if (currentTime - hunger.getLastJump() < JUMP_COOLDOWN_MS) return;
+
             PlayerRef playerRef = chunk.getComponent(index, PlayerRef.getComponentType());
             if (playerRef == null) return;
-            
+
             // Skip hunger drain in Creative mode
             Player player = chunk.getComponent(index, Player.getComponentType());
             if (player != null && player.getGameMode() == com.hypixel.hytale.protocol.GameMode.Creative) return;
             
             // Skip hunger drain in safe zones
             if (HungerProtectionUtils.isSafe(playerRef)) return;
-            
-            UUID uuid = playerRef.getUuid();
-            if (uuid == null) return;
 
-            long currentTime = System.currentTimeMillis();
-            Long lastJump = lastJumpTime.get(uuid);
-
-            // Only drain hunger if enough time has passed since last jump
-            if (lastJump == null || (currentTime - lastJump) >= JUMP_COOLDOWN_MS) {
-                float jumpCost = EasyHunger.get().getConfig().getJumpHungerCost();
-                if (jumpCost <= 0) return;
-
-                HungerComponent hunger = chunk.getComponent(index, HungerComponent.getComponentType());
-                if (hunger != null) {
-                   float currentHunger = hunger.getHungerLevel();
-                   float newHunger = Math.max(0, currentHunger - jumpCost);
-                   hunger.setHungerLevel(newHunger);
-                   
-                   // Update HUD
-                   EasyHungerUtils.setPlayerHungerLevel(chunk.getReferenceTo(index), commandBuffer, newHunger);
-                   
-                   lastJumpTime.put(uuid, currentTime);
-                }
-            }
+            // Sets the level and updates the HUD
+            EasyHungerUtils.setPlayerHungerLevel(chunk.getReferenceTo(index), commandBuffer,
+                    Math.max(0, hunger.getHungerLevel() - jumpCost));
+            hunger.setLastJump(currentTime);
         }
     }
 }

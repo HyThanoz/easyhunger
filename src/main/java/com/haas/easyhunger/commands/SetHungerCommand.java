@@ -2,7 +2,6 @@ package com.haas.easyhunger.commands;
 
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
-import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandContext;
 import com.hypixel.hytale.server.core.command.system.arguments.system.RequiredArg;
 import com.hypixel.hytale.server.core.command.system.arguments.types.ArgTypes;
@@ -13,11 +12,13 @@ import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.haas.easyhunger.components.HungerComponent;
 import com.haas.easyhunger.ui.EasyHungerHud;
+import com.haas.easyhunger.utils.Entrada;
+import com.haas.easyhunger.utils.Msg;
 import org.checkerframework.checker.nullness.compatqual.NonNullDecl;
 
 public class SetHungerCommand extends AbstractPlayerCommand {
     public static final String requiredPermission = "easyhunger.hunger.set.self";
-    private final RequiredArg<Float> hungerLevel = this.withRequiredArg("hungerLevel", "A value between 0 and 100", ArgTypes.FLOAT);
+    private final RequiredArg<Float> hungerLevel = this.withRequiredArg("hungerLevel", "From 0 to MaxHunger", ArgTypes.FLOAT);
 
     public SetHungerCommand() {
         super("hset", "Set own hunger level", false);
@@ -34,16 +35,20 @@ public class SetHungerCommand extends AbstractPlayerCommand {
     ) {
         HungerComponent hungerComponent = store.getComponent(ref, HungerComponent.getComponentType());
         if (hungerComponent == null) {
-            context.sendMessage(Message.raw("Hunger component not found."));
+            context.sendMessage(Msg.error(Msg.quien(context), "nivel.sin_hambre"));
             return;
         }
 
-        if (newHungerLevel < 0 || newHungerLevel > 100) {
-            context.sendMessage(Message.raw("Hunger level must be between 0 and 100."));
+        // Also rejects NaN and Infinity. 1.5.36: up to the configured max, not a fixed 100.
+        int max = com.haas.easyhunger.EasyHunger.get().getConfig().getMaxHunger();
+        if (!Entrada.finitoEntre(newHungerLevel, 0, max)) {
+            context.sendMessage(Msg.error(Msg.quien(context), "nivel.hambre_rango", "max", max));
             return;
         }
         hungerComponent.setHungerLevel(newHungerLevel);
-        context.sendMessage(Message.raw("Hunger level has been set to " + newHungerLevel + " for player " + targetPlayerRef.getUsername() + "."));
+        com.haas.easyhunger.EasyHungerUtils.marcarParaGuardar(ref, store);
+        context.sendMessage(Msg.info(Msg.quien(context), "nivel.hambre_ok",
+                "jugador", targetPlayerRef.getUsername(), "nivel", newHungerLevel));
         EasyHungerHud.updatePlayerHungerLevel(targetPlayerRef, newHungerLevel);
     }
 
@@ -62,11 +67,14 @@ public class SetHungerCommand extends AbstractPlayerCommand {
     private static class SetHungerOtherCommand extends CommandBase {
         public static final String requiredPermission = "easyhunger.hunger.set.other";
         private final RequiredArg<PlayerRef> playerArg = this.withRequiredArg("player", "The target player", ArgTypes.PLAYER_REF);
-        private final RequiredArg<Float> hungerLevel = this.withRequiredArg("hungerLevel", "A value between 0 and 100", ArgTypes.FLOAT);
+        private final RequiredArg<Float> hungerLevel = this.withRequiredArg("hungerLevel", "From 0 to MaxHunger", ArgTypes.FLOAT);
 
         public SetHungerOtherCommand() {
             super("Set another player's hunger level");
             this.requirePermission(requiredPermission);
+            // 1.5.35: a usage variant also asks for its parent's permission (.set.self)
+            // unless it has its own groups. An empty list gives the node to no group by default.
+            this.setPermissionGroups();
         }
 
         @Override
@@ -75,7 +83,7 @@ public class SetHungerCommand extends AbstractPlayerCommand {
             float newHungerLevel = this.hungerLevel.get(context);
             Ref<EntityStore> ref = targetPlayerRef.getReference();
             if (ref == null || !ref.isValid()) {
-                context.sendMessage(Message.raw("Player not found or not in the world."));
+                context.sendMessage(Msg.error(Msg.quien(context), "nivel.sin_jugador"));
                 return;
             }
             Store<EntityStore> store = ref.getStore();

@@ -2,19 +2,12 @@
     "Type": "Serial",
     "Interactions": [
         {
-            "Type": "Replace",
-            "Var": "ConsumeSFX",
-            "DefaultValue": {
-                "Interactions": [
-                    "Consume_SFX"
-                ]
-            }
-        },
-        {
             "Type": "Charging",
             "FailOnDamage": true,
             "Effects": {
                 "ItemAnimationId": "Consume",
+                "LocalSoundEventId": "SFX_Health_Potion_Drink_Gulps_Local",
+                "WorldSoundEventId": "SFX_Health_Potion_Drink_Gulps",
                 "ClearAnimationOnFinish": true,
                 "ClearSoundEventOnFinish": true
             },
@@ -29,6 +22,18 @@
                     "Next": {
                         "Type": "Serial",
                         "Interactions": [
+                            {
+                                "Type": "Replace",
+                                "Var": "ConsumeCooldown",
+                                "DefaultOk": true,
+                                "DefaultValue": {
+                                    "Interactions": [
+                                        {
+                                            "Type": "Simple"
+                                        }
+                                    ]
+                                }
+                            },
                             {
                                 "Type": "Replace",
                                 "Var": "ConsumedSFX",
